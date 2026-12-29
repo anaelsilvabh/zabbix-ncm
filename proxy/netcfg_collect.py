@@ -147,6 +147,8 @@ VOLATILE = re.compile(
     r"Time source is NTP|^\s*ntp clock-period(?:\s|$)|^\s*event manager detector routing bootup-delay(?:\s|$)|"
     r"^\s*digest secret(?:\s|$)|^\s*certificate self-signed(?:\s|$)|^\s*certificate ca(?:\s|$).*|^\s*quit\s*$|"
     r"!Time:|! Time:|#conf_file_ver=|\s*[!#])")
+IOS_CERTIFICATE_REFERENCE = re.compile(
+    r"^\s*certificate\s+[0-9a-f]{8,}(?:\s+nvram:\S+\.cer)?\s*$", re.I)
 
 
 def normalize(platform, text, key):
@@ -156,6 +158,8 @@ def normalize(platform, text, key):
     for line in text.split("\n"):
         line = line.rstrip()
         if VOLATILE.match(line):
+            continue
+        if platform == "cisco_ios" and IOS_CERTIFICATE_REFERENCE.match(line):
             continue
         if re.match(r"^\s*(?:[A-Fa-f0-9]{8}(?:[\s,]+[A-Fa-f0-9]{1,8})+|\s*[A-Fa-f0-9]{8})\s*$", line):
             continue

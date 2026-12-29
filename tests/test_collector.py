@@ -74,6 +74,29 @@ ABCDEF12
         result = nc.normalize("cisco_ios", volatile, "key")
         self.assertEqual(result, "")
 
+    def test_ios_ignores_certificate_serial_and_nvram_reference(self):
+        running = ("hostname SW1\n"
+                   " certificate 3CD9CEF1000000116859 nvram:CiscoManufac#6859.cer\n"
+                   "certificate map MYMAP 10\nend")
+        startup = ("hostname SW1\n"
+                   "certificate 3CD9CEF1000000116859\n"
+                   "certificate map MYMAP 10\nend")
+        normalized_running = nc.normalize("cisco_ios", running, "key")
+        normalized_startup = nc.normalize("cisco_ios", startup, "key")
+
+        self.assertEqual(normalized_running, normalized_startup)
+        self.assertIn("certificate map MYMAP 10", normalized_running)
+        self.assertIn("certificate 3CD9", nc.normalize("dell_force10", startup, "key"))
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "archive.json")
+            same = nc.build_payload({"running": normalized_running, "startup": normalized_startup},
+                                    path, 1)
+            changed = nc.build_payload(
+                {"running": normalized_running, "startup": normalized_startup.replace("SW1", "SW2")},
+                path, 2)
+        self.assertEqual(same["unsaved"], 0)
+        self.assertEqual(changed["unsaved"], 1)
+
     def test_fortios_reencrypted_values_do_not_create_changes(self):
         template = """config system admin
     edit "admin"

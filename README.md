@@ -152,6 +152,8 @@ que tem permissão de ler.
   configuração.
 - No **FortiGate**, troca de senha ou chave cifrada (`ENC`, chaves privadas) **não é detectada**,
   pois o equipamento recifra esses valores a cada exportação.
+- No Cisco IOS, linhas `certificate <serial hexadecimal>` e suas referências `nvram:*.cer`
+  são ignoradas na comparação e no histórico; alterações apenas nessas linhas não são detectadas.
 - Sem `known_hosts` no ini, a chave SSH do equipamento não é verificada.
 - O FortiGate precisa de um usuário que veja a configuração completa; o `show` de um VDOM ou
   perfil restrito é parcial. Ambientes com múltiplos VDOMs não foram testados.
