@@ -1,0 +1,18 @@
+{
+    "manifest_version": 2.0,
+    "id": "netcfg",
+    "name": "Network Config Diff",
+    "version": "1.0",
+    "namespace": "NetCfg",
+    "description": "Compara startup/candidate com running e as últimas 10 versões de configuração.",
+    "actions": {
+        "netcfg.view": {
+            "class": "ConfigView",
+            "view": "netcfg.view"
+        }
+    },
+    "assets": {
+        "css": ["netcfg.css"],
+        "js": ["netcfg.diff.js", "netcfg.view.js"]
+    }
+}

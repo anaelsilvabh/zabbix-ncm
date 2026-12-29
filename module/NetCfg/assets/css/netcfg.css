@@ -1,0 +1,18 @@
+/* Translucent colours keep both light and dark Zabbix themes readable. */
+.netcfg-bar { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-bottom: 10px; }
+.netcfg-bar select { max-width: 420px; padding: 3px; color: inherit; background: transparent; border: 1px solid rgba(128, 128, 128, .5); }
+.netcfg-bar option { color: #000; background: #fff; }
+.netcfg-error, .netcfg-different { color: #e45959; }
+.netcfg-same { color: #3d9b4f; }
+.netcfg-holder { overflow: auto; max-height: 70vh; border: 1px solid rgba(128, 128, 128, .35); }
+.netcfg-diff { width: 100%; table-layout: fixed; border-collapse: collapse; font-family: Consolas, Menlo, monospace; font-size: 12px; }
+.netcfg-diff td { padding: 1px 6px; vertical-align: top; white-space: pre-wrap; overflow-wrap: anywhere; }
+.netcfg-col-no { width: 56px; }
+.netcfg-no { text-align: right; opacity: .55; user-select: none; }
+.netcfg-right { border-right: 0; }
+.netcfg-left { border-right: 1px solid rgba(128, 128, 128, .35); }
+.netcfg-row-del .netcfg-left { background: rgba(228, 89, 89, .22); }
+.netcfg-row-add .netcfg-right { background: rgba(61, 155, 79, .22); }
+.netcfg-row-change .netcfg-code { background: rgba(255, 184, 0, .18); }
+.netcfg-diff mark { color: inherit; background: rgba(255, 140, 0, .45); }
+.netcfg-row-skip td { text-align: center; opacity: .6; background: rgba(128, 128, 128, .12); }

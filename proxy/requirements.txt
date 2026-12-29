@@ -1,0 +1,4 @@
+netmiko>=4.3
+# Paramiko 5 removeu o key exchange SHA-1 e o 4 removeu DSA; equipamentos antigos precisam deles.
+paramiko>=3.5,<4
+requests>=2.28

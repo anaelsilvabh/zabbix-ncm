@@ -1,0 +1,24 @@
+# Copiar para netcfg.ini, na mesma pasta do netcfg_collect.py
+#   chown root:zabbix netcfg.ini && chmod 640 netcfg.ini
+
+[general]
+# Texto longo e aleatorio, IGUAL em todos os proxies. Gera a "impressao digital"
+# dos segredos mascarados. Ex.: openssl rand -hex 32
+hmac_key =
+# Onde ficam as 10 versoes de cada equipamento (usuario zabbix precisa escrever).
+# INCLUA NO BACKUP do proxy. Com proxy group, aponte para uma pasta compartilhada.
+state_dir = /opt/zabbix/netcfg/state
+
+# O nome da secao e o valor da macro {$NETCFG.PROFILE} no host.
+[default]
+username = backup
+password =
+# senha de enable (Cisco IOS / Dell); deixe vazio se o usuario ja entra privilegiado
+enable =
+# opcional: arquivo known_hosts para exigir chave SSH conhecida (recomendado)
+# known_hosts = /opt/zabbix/netcfg/known_hosts
+
+[paloalto]
+api_key =
+# use "no" somente se o firewall usar certificado autoassinado
+verify_tls = yes

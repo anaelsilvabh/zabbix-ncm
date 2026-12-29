@@ -1,0 +1,6 @@
+# credenciais e configurações coletadas nunca vão para o repositório
+netcfg.ini
+state/
+venv/
+__pycache__/
+*.pyc

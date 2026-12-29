@@ -1,0 +1,203 @@
+import base64
+import contextlib
+import hashlib
+import io
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+import zlib
+from unittest import mock
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "proxy"))
+import netcfg_collect as nc  # noqa: E402
+
+IOS = """Building configuration...
+
+Current configuration : 1234 bytes
+!
+! Last configuration change at 10:00:00 BRT Mon Jan 1 2024
+hostname SW1
+enable secret 9 $9$abcdefSECRET1
+username admin privilege 15 password 7 0822SECRET2
+snmp-server community SECRET3 RO
+snmp-server host 10.0.0.1 version 2c SECRET4
+tacacs server ISE
+ key 7 SECRET5
+key chain EIGRP
+ key 1
+  key-string SECRET6
+crypto isakmp key SECRET7 address 1.2.3.4
+ neighbor 10.0.0.2 password 7 SECRET8
+ standby 1 authentication md5 key-string SECRET9
+ ip ospf message-digest-key 1 md5 7 SECRET10
+line vty 0 4
+ password SECRET11
+ntp clock-period 17180
+end
+"""
+
+
+class NormalizeTest(unittest.TestCase):
+    def test_ios_masks_every_secret_and_drops_volatile_lines(self):
+        result = nc.normalize("cisco_ios", IOS, "key")
+        self.assertNotIn("SECRET", result)
+        for volatile in ("Building", "Current configuration", "Last configuration", "clock-period"):
+            self.assertNotIn(volatile, result)
+        self.assertIn(" key 1\n", result)
+        self.assertIn("key chain EIGRP", result)
+
+    def test_secret_change_is_visible_without_the_value(self):
+        before = nc.normalize("cisco_ios", "snmp-server community alpha RO", "key")
+        after = nc.normalize("cisco_ios", "snmp-server community beta RO", "key")
+        self.assertNotEqual(before, after)
+        self.assertNotIn("beta", after)
+
+    def test_fortios_reencrypted_values_do_not_create_changes(self):
+        template = """config system admin
+    edit "admin"
+        set password ENC %s
+    next
+end
+config system snmp community
+    edit 1
+        set name "SECRETCOMMUNITY"
+    next
+end
+config vpn certificate local
+    edit "x"
+        set private-key "-----BEGIN ENCRYPTED PRIVATE KEY-----
+%s
+-----END ENCRYPTED PRIVATE KEY-----"
+    next
+end"""
+        first = nc.normalize("fortios", template % ("AAAA", "MIIB1"), "key")
+        second = nc.normalize("fortios", template % ("BBBB", "MIIB2"), "key")
+        self.assertEqual(first, second)
+        self.assertNotIn("SECRETCOMMUNITY", first)
+        self.assertNotIn("MIIB", first)
+
+    def test_wlc_and_ruckus_secrets(self):
+        wlc = nc.normalize("cisco_wlc", "config snmp community create SECRET1\n"
+                           "config wlan security wpa akm psk set-key ascii SECRET2 1\n"
+                           "config snmp v3user create u ro hmacsha aescfb128 SECRET3 SECRET4", "k")
+        ruckus = nc.normalize("ruckus_zd", "  Passphrase= SECRET5\n  Shared Secret: SECRET6", "k")
+        self.assertNotIn("SECRET", wlc + ruckus)
+
+    def test_panos_ignores_candidate_metadata_and_masks(self):
+        xml = ('<response status="success"><result><config%s><mgt-config>'
+               '<phash%s>SECRET</phash></mgt-config></config></result></response>')
+        running = nc.normalize_panos(xml % ("", ""), "key")
+        candidate = nc.normalize_panos(xml % (' dirtyId="3"', ' admin="x" time="now"'), "key")
+        self.assertEqual(running, candidate)
+        self.assertNotIn("SECRET", running)
+
+
+class VersionTest(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.path = nc.state_path(folder.name, "../SW 1")
+        self.assertEqual(os.path.dirname(self.path), folder.name)
+
+    def test_keeps_ten_distinct_versions_newest_first(self):
+        for number in range(12):
+            for repeat in range(2):
+                payload = nc.build_payload({"running": "v%d" % number}, self.path, number * 100 + repeat)
+        versions = payload["archive"]["running"]
+        self.assertEqual(len(versions), 10)
+        self.assertEqual(versions[0]["clock"], 1100)
+        self.assertEqual(zlib.decompress(base64.b64decode(versions[-1]["z"])), b"v2")
+        self.assertEqual(payload["age"], 1)
+
+    def test_unsaved_ignores_blank_and_separator_lines(self):
+        same = nc.build_payload({"running": "a\n!\nb", "startup": "a\nb"}, self.path, 1)
+        different = nc.build_payload({"running": "a\nc", "startup": "a\nb"}, self.path, 2)
+        self.assertEqual((same["unsaved"], different["unsaved"]), (0, 1))
+
+    def test_failure_still_reports_stored_versions_and_hides_details(self):
+        folder = os.path.dirname(self.path)
+        ini = os.path.join(folder, "netcfg.ini")
+        with open(ini, "w") as handle:
+            handle.write("[general]\nstate_dir=%s\n[default]\nusername=u\npassword=p\n" % folder)
+        nc.build_payload({"running": "v1"}, nc.state_path(folder, "SW1"), 1)
+        output = io.StringIO()
+        with mock.patch.object(nc, "load_credentials", lambda p, path=ini: ({}, {
+                "hmac_key": "", "state_dir": folder})), \
+                mock.patch.object(nc, "collect", side_effect=OSError("SECRET")), \
+                contextlib.redirect_stdout(output):
+            nc.main(["x", "cisco_ios", "10.0.0.1", "default", "", "SW1"])
+        payload = json.loads(output.getvalue())
+        self.assertEqual(payload["ok"], 0)
+        self.assertEqual(payload["archive"]["running"][0]["h"], hashlib.sha256(b"v1").hexdigest())
+        self.assertNotIn("SECRET", output.getvalue())
+
+    def test_reads_ini_from_the_script_folder(self):
+        folder = os.path.dirname(self.path)
+        script = shutil.copy(nc.__file__, folder)
+        with open(os.path.join(folder, "netcfg.ini"), "w") as handle:
+            handle.write("[default]\n")
+        environment = {k: v for k, v in os.environ.items() if k != "NETCFG_CONFIG"}
+        output = subprocess.check_output([sys.executable, "-B", script, "other", "h"],
+                                         env=environment, cwd=tempfile.gettempdir())
+        self.assertEqual(json.loads(output)["error"], "plataforma desconhecida: other")
+
+    def test_library_messages_do_not_reach_stderr(self):
+        folder = os.path.dirname(self.path)
+        script = shutil.copy(nc.__file__, folder)
+        with open(os.path.join(folder, "netcfg.ini"), "w") as handle:
+            handle.write("[default]\nusername=u\npassword=p\n")
+        with open(os.path.join(folder, "netmiko.py"), "w") as handle:
+            handle.write("import logging, warnings\nwarnings.warn('old')\n"
+                         "def ConnectHandler(**_):\n"
+                         "    logging.getLogger('paramiko').error('no kex')\n"
+                         "    raise OSError\n")
+        environment = {k: v for k, v in os.environ.items() if not k.startswith("NETCFG_")}
+        result = subprocess.run([sys.executable, "-B", script, "cisco_ios", "h"], env=environment,
+                                capture_output=True, check=True)
+        self.assertEqual(result.stderr, b"")
+        self.assertEqual(json.loads(result.stdout)["ok"], 0)
+
+    def test_partial_output_is_rejected(self):
+        with mock.patch.object(nc, "collect_netmiko", return_value={"running": "% Invalid input"}):
+            with self.assertRaises(nc.CollectError):
+                nc.collect("cisco_ios", "h", 22, {}, "")
+
+
+class FakeChannel:
+    closed = False
+
+    def __init__(self, replies):
+        self.replies, self.pending = replies, []
+
+    def send(self, data):
+        self.pending = list(self.replies.get(data, []))
+
+    def recv_ready(self):
+        return bool(self.pending)
+
+    def recv(self, _size):
+        chunk = self.pending.pop(0)
+        if chunk.endswith(b"--More--"):
+            self.pending = []
+        return chunk
+
+
+class ShellTest(unittest.TestCase):
+    def test_answers_pager_and_strips_echo_and_prompt(self):
+        channel = FakeChannel({
+            "show\n": [b"show\r\nconfig system global\r\n--More--"],
+            " ": [b"\r          \r    set hostname x\r\nend\r\n\r\nFW-1 # "],
+        })
+        text = nc.command_output(channel, "show")
+        self.assertIn("config system global", text)
+        self.assertIn("    set hostname x", text)
+        self.assertNotIn("More", text)
+        self.assertNotIn("FW-1", text)
+
+
+if __name__ == "__main__":
+    unittest.main()

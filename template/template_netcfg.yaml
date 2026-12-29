@@ -1,0 +1,125 @@
+zabbix_export:
+  version: '8.0'
+  template_groups:
+    - uuid: 3b36a723f942465680d7f26442187bcd
+      name: Templates/Network devices
+  templates:
+    - uuid: f90b2278424047288c3d0b68a37c406a
+      template: 'Network Config Backup'
+      name: 'Network Config Backup'
+      description: |
+        Coleta a configuração via netcfg_collect.py (external check no servidor/proxy).
+        Defina em cada host a macro {$NETCFG.PLATFORM}:
+        cisco_ios, dell_force10, cisco_wlc, fortios, panos ou ruckus_zd.
+      groups:
+        - name: Templates/Network devices
+      macros:
+        - macro: '{$NETCFG.PLATFORM}'
+          description: cisco_ios, dell_force10, cisco_wlc, fortios, panos ou ruckus_zd
+        - macro: '{$NETCFG.PROFILE}'
+          value: default
+          description: Seção do netcfg.ini no proxy
+        - macro: '{$NETCFG.PORT}'
+          description: Vazio usa 22 (SSH) ou 443 (Palo Alto)
+        - macro: '{$NETCFG.INTERVAL}'
+          value: 1h
+          description: Intervalo de coleta (no máximo 12h)
+        - macro: '{$NETCFG.NODATA}'
+          value: 3h
+          description: Deve ser maior que o intervalo de coleta
+        - macro: '{$NETCFG.CHANGE.TIME}'
+          value: 1d
+          description: Duração do alerta de configuração alterada
+      items:
+        - uuid: 218ac87f8e2e455388e71136adea9471
+          name: 'Configuração: coleta'
+          type: EXTERNAL
+          key: 'netcfg_collect.py["{$NETCFG.PLATFORM}","{HOST.CONN}","{$NETCFG.PROFILE}","{$NETCFG.PORT}","{HOST.HOST}"]'
+          delay: '{$NETCFG.INTERVAL}'
+          history: '0'
+          value_type: JSON
+          timeout: 300s
+        - uuid: 0176b9b391e4460987e58719b81c615a
+          name: 'Configuração: coleta OK'
+          type: DEPENDENT
+          key: netcfg.ok
+          history: 1d
+          master_item:
+            key: 'netcfg_collect.py["{$NETCFG.PLATFORM}","{HOST.CONN}","{$NETCFG.PROFILE}","{$NETCFG.PORT}","{HOST.HOST}"]'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.ok
+          triggers:
+            - uuid: ca58da05afac4fc29f2036e90ba5e631
+              expression: 'last(/Network Config Backup/netcfg.ok)=0'
+              name: 'Falha na coleta da configuração'
+              priority: WARNING
+            - uuid: 18b5c1cc7db641e3aa4340240e3bfea8
+              expression: 'nodata(/Network Config Backup/netcfg.ok,{$NETCFG.NODATA})=1'
+              name: 'Coleta de configuração sem dados'
+              priority: WARNING
+        - uuid: d51d786579864db795aba4b0b0c99127
+          name: 'Configuração: erro da coleta'
+          type: DEPENDENT
+          key: netcfg.error
+          history: 1d
+          value_type: CHAR
+          master_item:
+            key: 'netcfg_collect.py["{$NETCFG.PLATFORM}","{HOST.CONN}","{$NETCFG.PROFILE}","{$NETCFG.PORT}","{HOST.HOST}"]'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.error
+              error_handler: DISCARD_VALUE
+        - uuid: 5c1b575b247a4b9eb7064157f2b712c1
+          name: 'Configuração: alterações não salvas'
+          type: DEPENDENT
+          key: netcfg.unsaved
+          history: 1d
+          master_item:
+            key: 'netcfg_collect.py["{$NETCFG.PLATFORM}","{HOST.CONN}","{$NETCFG.PROFILE}","{$NETCFG.PORT}","{HOST.HOST}"]'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.unsaved
+              error_handler: DISCARD_VALUE
+          triggers:
+            - uuid: f8e54e8b39354b85b081532e7f262e1d
+              expression: 'last(/Network Config Backup/netcfg.unsaved)=1'
+              name: 'Running difere da startup/candidate'
+              priority: WARNING
+        - uuid: 499ed38a08a948169241eb3f7eafb94c
+          name: 'Configuração: tempo desde a última alteração'
+          type: DEPENDENT
+          key: netcfg.running.age
+          history: 1d
+          units: s
+          master_item:
+            key: 'netcfg_collect.py["{$NETCFG.PLATFORM}","{HOST.CONN}","{$NETCFG.PROFILE}","{$NETCFG.PORT}","{HOST.HOST}"]'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.age
+              error_handler: DISCARD_VALUE
+          triggers:
+            - uuid: da4275fe64d64c429d16aeb0a8b1a24e
+              expression: 'last(/Network Config Backup/netcfg.running.age)<{$NETCFG.CHANGE.TIME}'
+              name: 'Configuração running alterada'
+              priority: INFO
+        - uuid: 355e7b0727f543cd90ee0fb798ebe16d
+          name: 'Configuração: versões'
+          type: DEPENDENT
+          key: netcfg.versions
+          history: 1d
+          value_type: JSON
+          master_item:
+            key: 'netcfg_collect.py["{$NETCFG.PLATFORM}","{HOST.CONN}","{$NETCFG.PROFILE}","{$NETCFG.PORT}","{HOST.HOST}"]'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.archive
+              error_handler: DISCARD_VALUE
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - 6h
