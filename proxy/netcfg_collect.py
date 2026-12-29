@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
-"""Zabbix external check: collects a network device configuration and prints it as JSON.
+"""Zabbix external check and confirmed host action for network configurations.
 
-Usage: netcfg_collect.py <platform> <address> [profile] [port] [host name]
+Usage:
+  netcfg_collect.py <platform> <address> [profile] [port] [host name]
+  netcfg_collect.py save <platform> <address> [profile] [port] [host name]
 
 Credentials are read from a local file, never passed on the command line.
 The last versions are kept on local disk and sent to Zabbix in every payload, so they do not
@@ -195,6 +197,18 @@ def comparable(text):
 def collect_netmiko(platform, host, port, cred):
     from netmiko import ConnectHandler
 
+    params = netmiko_params(platform, host, port, cred)
+    commands = netmiko_commands(platform)
+    with ConnectHandler(**params) as device:
+        if platform != "cisco_wlc" and cred.get("enable"):
+            device.enable()
+        if platform == "dell_os10":
+            device.disable_paging()
+        return {name: device.send_command(command, read_timeout=90)
+                for name, command in commands.items()}
+
+
+def netmiko_params(platform, host, port, cred):
     params = {
         "device_type": platform, "host": host, "port": port,
         "username": cred["username"], "password": cred["password"],
@@ -203,22 +217,18 @@ def collect_netmiko(platform, host, port, cred):
     if cred.get("known_hosts"):
         params.update(ssh_strict=True, system_host_keys=False, alt_host_keys=True,
                       alt_key_file=cred["known_hosts"])
+    return params
+
+
+def netmiko_commands(platform):
     if platform == "cisco_wlc":
-        commands = {"running": "show run-config commands"}
-    elif platform == "dell_os10":
-        commands = {
+        return {"running": "show run-config commands"}
+    if platform == "dell_os10":
+        return {
             "running": "show running-configuration",
             "startup": "show startup-configuration",
         }
-    else:
-        commands = {"running": "show running-config", "startup": "show startup-config"}
-    with ConnectHandler(**params) as device:
-        if platform != "cisco_wlc" and cred.get("enable"):
-            device.enable()
-        if platform == "dell_os10":
-            device.disable_paging()
-        return {name: device.send_command(command, read_timeout=90)
-                for name, command in commands.items()}
+    return {"running": "show running-config", "startup": "show startup-config"}
 
 
 PAGER = re.compile(r"-{2,}\s?More\s?-{2,}|Press any key to continue[^\n]*")
@@ -315,6 +325,7 @@ REQUIRED_LINE = {
     "cisco_wlc": r"^\s*config ",
     "ruckus_zd": r"\S",
 }
+SAVE_PLATFORMS = {"cisco_ios", "dell_force10", "dell_os10"}
 CLI_ERROR = re.compile(
     r"^\s*(?:%\s*(?:error|invalid|incomplete)\b|"
     r"(?:invalid input|incomplete command|command not found|"
@@ -385,6 +396,10 @@ def collect(platform, host, port, cred, key):
     else:
         raise CollectError("plataforma desconhecida: %s" % platform)
 
+    return validate_configs(platform, raw, key)
+
+
+def validate_configs(platform, raw, key):
     configs = {}
     for name, text in raw.items():
         text = text.replace("\r", "")
@@ -397,6 +412,47 @@ def collect(platform, host, port, cred, key):
             raise CollectError("saida de '%s' incompleta ou sem privilegio" % name)
         configs[name] = normalize(platform, text, key)
     return configs
+
+
+def save_startup(platform, host, port, cred, key):
+    if platform not in SAVE_PLATFORMS:
+        raise CollectError("gravar running na startup nao e suportado para: %s" % platform)
+    if not cred.get("username") or not cred.get("password"):
+        raise CollectError("perfil de gravacao sem usuario ou senha")
+
+    from netmiko import ConnectHandler
+
+    commands = netmiko_commands(platform)
+    params = netmiko_params(platform, host, port, cred)
+    with ConnectHandler(**params) as device:
+        if cred.get("enable"):
+            device.enable()
+        if platform == "dell_os10":
+            device.disable_paging()
+
+        before_raw = {
+            name: device.send_command(command, read_timeout=90)
+            for name, command in commands.items()
+        }
+        before = validate_configs(platform, before_raw, key)
+        if comparable(before["running"]) == comparable(before["startup"]):
+            return {"ok": 1, "saved": 0, "message": "Running e startup ja estao iguais; nada foi gravado."}
+
+        device.save_config()
+
+        after_raw = {
+            name: device.send_command(command, read_timeout=90)
+            for name, command in commands.items()
+        }
+        after = validate_configs(platform, after_raw, key)
+        if comparable(after["running"]) != comparable(after["startup"]):
+            raise CollectError("a diferenca entre running e startup continua apos a gravacao")
+
+    return {
+        "ok": 1,
+        "saved": 1,
+        "message": "Running gravada na startup e validada com sucesso.",
+    }
 
 
 def load_credentials(profile, path=CONFIG_FILE):
@@ -414,21 +470,30 @@ def load_credentials(profile, path=CONFIG_FILE):
 
 def main(argv):
     path = None
+    save_mode = len(argv) > 1 and argv[1] == "save"
     try:
-        if len(argv) < 3:
+        if len(argv) < (4 if save_mode else 3):
             raise CollectError(
-                "uso: netcfg_collect.py <plataforma> <endereco> [perfil] [porta] [host]")
-        args = argv[1:] + [""] * 5
+                "uso: netcfg_collect.py [save] <plataforma> <endereco> [perfil] [porta] [host]")
+        args = argv[2:] if save_mode else argv[1:]
+        args += [""] * (5 - len(args))
         platform, host, profile, port, host_id = args[:5]
         port = int(port) if port else DEFAULT_PORT.get(platform, 22)
-        cred, general = load_credentials(profile or "default")
-        path = state_path(general["state_dir"], host_id or host)
-        configs = collect(platform, host, port, cred, general["hmac_key"])
-        payload = build_payload(configs, path, int(time.time()))
+        if save_mode:
+            if not profile:
+                raise CollectError("informe um perfil de gravacao")
+            cred, general = load_credentials(profile)
+            payload = save_startup(platform, host, port, cred, general["hmac_key"])
+        else:
+            cred, general = load_credentials(profile or "default")
+            path = state_path(general["state_dir"], host_id or host)
+            configs = collect(platform, host, port, cred, general["hmac_key"])
+            payload = build_payload(configs, path, int(time.time()))
     except CollectError as error:
         payload = {"ok": 0, "error": str(error)}
     except Exception as error:  # library messages may echo device output; report the type only
-        payload = {"ok": 0, "error": "falha na coleta (%s)" % type(error).__name__}
+        operation = "gravacao" if save_mode else "coleta"
+        payload = {"ok": 0, "error": "falha na %s (%s)" % (operation, type(error).__name__)}
     if not payload["ok"] and path:
         # keep the stored versions visible while the device is unreachable
         try:

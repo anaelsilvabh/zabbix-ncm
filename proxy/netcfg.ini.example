@@ -18,6 +18,13 @@ enable =
 # opcional: arquivo known_hosts para exigir chave SSH conhecida (recomendado)
 # known_hosts = /opt/zabbix/netcfg/known_hosts
 
+# Perfil opcional separado para a ação manual que copia running para startup.
+# Para usá-lo, configure a ação com {$NETCFG.SAVE.PROFILE} e defina essa macro nos hosts autorizados.
+[netcfg_save]
+username =
+password =
+enable =
+
 [paloalto]
 api_key =
 # use "no" somente se o firewall usar certificado autoassinado

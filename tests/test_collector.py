@@ -238,6 +238,96 @@ class VersionTest(unittest.TestCase):
                 nc.collect("dell_os10", "h", 22, {}, "")
 
 
+class SaveConfigTest(unittest.TestCase):
+    def test_equal_configs_are_not_written(self):
+        config = "hostname SW1\nend"
+        device = self.make_device(config, config)
+        with mock.patch.dict(sys.modules, {"netmiko": mock.Mock(ConnectHandler=lambda **_: device)}):
+            result = nc.save_startup("cisco_ios", "10.0.0.1", 22,
+                                     {"username": "u", "password": "p"}, "key")
+
+        self.assertEqual(result["saved"], 0)
+        self.assertEqual(device.save_calls, 0)
+
+    def test_changed_config_is_written_and_verified(self):
+        device = self.make_device("hostname SW1\nend", "hostname OLD\nend")
+        with mock.patch.dict(sys.modules, {"netmiko": mock.Mock(ConnectHandler=lambda **_: device)}):
+            result = nc.save_startup("dell_force10", "10.0.0.1", 22,
+                                     {"username": "u", "password": "p"}, "key")
+
+        self.assertEqual(result["saved"], 1)
+        self.assertEqual(device.save_calls, 1)
+        self.assertEqual(device.reads, [
+            "show running-config", "show startup-config",
+            "show running-config", "show startup-config",
+        ])
+
+    def test_mismatch_after_write_is_reported(self):
+        device = self.make_device("hostname SW1\nend", "hostname OLD\nend", update=False)
+        with mock.patch.dict(sys.modules, {"netmiko": mock.Mock(ConnectHandler=lambda **_: device)}):
+            with self.assertRaisesRegex(nc.CollectError, "continua apos a gravacao"):
+                nc.save_startup("cisco_ios", "10.0.0.1", 22,
+                                {"username": "u", "password": "p"}, "key")
+
+        self.assertEqual(device.save_calls, 1)
+
+    def test_platform_without_startup_save_is_rejected(self):
+        with self.assertRaisesRegex(nc.CollectError, "nao e suportado"):
+            nc.save_startup("panos", "10.0.0.1", 443,
+                            {"api_key": "unused"}, "key")
+
+    def test_save_command_dispatches_profile_and_host_arguments(self):
+        output = io.StringIO()
+        payload = {"ok": 1, "saved": 1, "message": "saved"}
+        with mock.patch.object(
+            nc, "load_credentials", return_value=({"username": "u"}, {"hmac_key": "k"})
+        ), mock.patch.object(nc, "save_startup", return_value=payload) as save, \
+                contextlib.redirect_stdout(output):
+            nc.main(["script", "save", "cisco_ios", "10.0.0.1", "dell_os10", "", "SW1"])
+
+        self.assertEqual(json.loads(output.getvalue()), payload)
+        save.assert_called_once_with("cisco_ios", "10.0.0.1", 22, {"username": "u"}, "k")
+
+    def test_save_command_requires_address_and_write_profile(self):
+        for argv, error in (
+            (["script", "save", "cisco_ios"], "uso:"),
+            (["script", "save", "cisco_ios", "10.0.0.1"], "perfil de gravacao"),
+        ):
+            output = io.StringIO()
+            with mock.patch.object(nc, "load_credentials") as load, \
+                    contextlib.redirect_stdout(output):
+                nc.main(argv)
+
+            self.assertIn(error, json.loads(output.getvalue())["error"])
+            load.assert_not_called()
+
+    @staticmethod
+    def make_device(running, startup, update=True):
+        class FakeDevice:
+            def __init__(self):
+                self.saved = False
+                self.save_calls = 0
+                self.reads = []
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+            def send_command(self, command, read_timeout):
+                self.reads.append(command)
+                if command == "show running-config":
+                    return running
+                return running if self.saved and update else startup
+
+            def save_config(self):
+                self.save_calls += 1
+                self.saved = True
+
+        return FakeDevice()
+
+
 class FakeChannel:
     closed = False
 

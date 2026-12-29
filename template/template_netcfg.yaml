@@ -19,6 +19,9 @@ zabbix_export:
         - macro: '{$NETCFG.PROFILE}'
           value: default
           description: Seção do netcfg.ini no proxy
+        - macro: '{$NETCFG.SAVE.PROFILE}'
+          value: ''
+          description: Perfil opcional de gravação separado; requer configuração da ação para usá-lo
         - macro: '{$NETCFG.PORT}'
           description: Vazio usa 22 (SSH) ou 443 (Palo Alto)
         - macro: '{$NETCFG.INTERVAL}'

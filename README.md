@@ -46,6 +46,9 @@ ln -sfn /opt/zabbix/netcfg/netcfg_collect.py /usr/lib/zabbix/externalscripts/net
 
 Requer Python 3.9 ou superior. Edite o `/opt/zabbix/netcfg/netcfg.ini`: credenciais (use um
 usuário somente leitura sempre que o equipamento permitir) e `hmac_key` (igual em todos os proxies).
+Na ação manual descrita abaixo, a gravação usa o mesmo perfil definido em `{$NETCFG.PROFILE}`.
+Esse perfil precisa ter permissão de escrita para salvar a configuração. Para manter a coleta
+somente leitura, configure a ação com um perfil separado, conforme a seção 3.
 
 Teste antes de configurar o Zabbix. A saída deve começar com `{"ok": 1`:
 
@@ -77,7 +80,8 @@ verifique os bloqueios com `ausearch -m avc -ts recent`.
 
 Em **Coleta de dados → Templates → Importar**, envie `template/template_netcfg.yaml`.
 Associe o template **Network Config Backup** ao host e defina `{$NETCFG.PLATFORM}`.
-Opcionais: `{$NETCFG.PROFILE}` (seção do ini), `{$NETCFG.PORT}`, `{$NETCFG.INTERVAL}`.
+Opcionais: `{$NETCFG.PROFILE}` (seção do ini), `{$NETCFG.SAVE.PROFILE}` (para a alternativa
+com perfil separado), `{$NETCFG.PORT}`, `{$NETCFG.INTERVAL}`.
 A coleta usa `{HOST.CONN}` (IP ou DNS da interface do host).
 
 Para Dell OS10, o coletor desativa a paginação (`terminal length 0`) e não exige uma linha
@@ -87,7 +91,40 @@ Para Dell OS10, o coletor desativa a paginação (`terminal length 0`) e não ex
 
 Comece com um equipamento de cada plataforma.
 
-### 3. Módulo (no servidor web)
+### 3. Ação manual no menu do host (opcional)
+
+Crie em **Alertas → Scripts** um script com escopo **Ação manual do host**, tipo **Script** e
+execução **Proxy**. Configure o acesso do host como **Leitura e escrita**, restrinja os grupos de
+usuários autorizados e use:
+
+```text
+/usr/lib/zabbix/externalscripts/netcfg_collect.py save "{$NETCFG.PLATFORM}" "{HOST.CONN}" "{$NETCFG.PROFILE}" "{$NETCFG.PORT}"
+```
+
+Use uma confirmação explícita, por exemplo: `Copiar running para startup de {HOST.HOST}? A startup será sobrescrita.`
+A ação está implementada somente para `cisco_ios`, `dell_force10` e `dell_os10`; ela compara
+running/startup antes de gravar, não faz nada se forem iguais e relê ambas após a gravação para
+confirmar o resultado. O perfil indicado por `{$NETCFG.PROFILE}` precisa existir no
+`netcfg.ini` do proxy atribuído ao host e ter usuário/senha com privilégio de gravação. A ação
+acompanha automaticamente alterações nessa macro, mas compartilhar o perfil também dá à conta
+de coleta os privilégios de escrita que ela possuir no equipamento.
+
+Como alternativa, para manter o perfil de coleta somente leitura, crie um perfil separado com
+permissão de escrita no proxy, defina `{$NETCFG.SAVE.PROFILE}` nos hosts autorizados e substitua
+`{$NETCFG.PROFILE}` por `{$NETCFG.SAVE.PROFILE}` no comando da ação. O perfil `netcfg_save`
+do exemplo é opcional. A macro de gravação não é sincronizada automaticamente com a de coleta.
+
+Como o script roda no proxy, habilite `EnableRemoteCommands=1` em `zabbix_proxy.conf` e reinicie
+o proxy antes de usar a ação. Isso permite execução remota de scripts; avalie o impacto e limite
+os usuários autorizados. Após gravar, os itens e alertas de coleta serão atualizados no próximo
+ciclo agendado, não imediatamente.
+
+Na instância de produção, a ação já foi criada para o grupo de hosts **REDES**, restrita ao grupo
+de usuários **Zabbix administrators**, exigindo permissão de escrita no host e usando
+`{$NETCFG.PROFILE}`. A disponibilidade da ação não garante que o perfil tenha permissão
+de escrita no equipamento.
+
+### 4. Módulo (no servidor web)
 
 ```bash
 cp -r module/NetCfg /usr/share/zabbix/ui/modules/   # ajuste ao caminho do seu frontend
