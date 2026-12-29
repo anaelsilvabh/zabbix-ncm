@@ -7,6 +7,7 @@ as 10 últimas versões, com seleção e comparação visual em **Monitoramento 
 |---|---|---|
 | `cisco_ios` (inclui WLC Catalyst 9800) | SSH | startup |
 | `dell_force10` | SSH | startup |
+| `dell_os10` (Dell PowerSwitch OS10, como S5224F-ON) | SSH | startup |
 | `panos` | API HTTPS | candidate |
 | `fortios` | SSH | só entre versões |
 | `cisco_wlc` (AireOS) | SSH | só entre versões |

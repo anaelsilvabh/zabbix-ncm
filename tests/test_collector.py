@@ -105,6 +105,36 @@ end"""
         ruckus = nc.normalize("ruckus_zd", "  Passphrase= SECRET5\n  Shared Secret: SECRET6", "k")
         self.assertNotIn("SECRET", wlc + ruckus)
 
+    def test_dell_os10_uses_os10_commands_and_masks_secrets(self):
+        calls = []
+
+        class FakeDevice:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+            def send_command(self, command, read_timeout):
+                calls.append((command, read_timeout))
+                return ("hostname RLG-INET-S5224F-02\n"
+                        "snmp-server community SECRET RO\n"
+                        "end")
+
+        def connect_handler(**params):
+            self.assertEqual(params["device_type"], "dell_os10")
+            return FakeDevice()
+
+        fake_netmiko = mock.Mock(ConnectHandler=connect_handler)
+        with mock.patch.dict(sys.modules, {"netmiko": fake_netmiko}):
+            configs = nc.collect("dell_os10", "10.0.0.1", 22,
+                                 {"username": "u", "password": "p"}, "key")
+
+        self.assertEqual([command for command, _ in calls],
+                         ["show running-configuration", "show startup-configuration"])
+        self.assertEqual(set(configs), {"running", "startup"})
+        self.assertNotIn("SECRET", "\n".join(configs.values()))
+
     def test_panos_ignores_candidate_metadata_and_masks(self):
         xml = ('<response status="success"><result><config%s><mgt-config>'
                '<phash%s>SECRET</phash></mgt-config></config></result></response>')

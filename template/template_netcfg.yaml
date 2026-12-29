@@ -10,12 +10,12 @@ zabbix_export:
       description: |
         Coleta a configuração via netcfg_collect.py (external check no servidor/proxy).
         Defina em cada host a macro {$NETCFG.PLATFORM}:
-        cisco_ios, dell_force10, cisco_wlc, fortios, panos ou ruckus_zd.
+        cisco_ios, dell_force10, dell_os10, cisco_wlc, fortios, panos ou ruckus_zd.
       groups:
         - name: Templates/Network devices
       macros:
         - macro: '{$NETCFG.PLATFORM}'
-          description: cisco_ios, dell_force10, cisco_wlc, fortios, panos ou ruckus_zd
+          description: cisco_ios, dell_force10, dell_os10, cisco_wlc, fortios, panos ou ruckus_zd
         - macro: '{$NETCFG.PROFILE}'
           value: default
           description: Seção do netcfg.ini no proxy

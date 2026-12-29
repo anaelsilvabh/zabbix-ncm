@@ -203,8 +203,15 @@ def collect_netmiko(platform, host, port, cred):
     if cred.get("known_hosts"):
         params.update(ssh_strict=True, system_host_keys=False, alt_host_keys=True,
                       alt_key_file=cred["known_hosts"])
-    commands = {"running": "show run-config commands"} if platform == "cisco_wlc" else {
-        "running": "show running-config", "startup": "show startup-config"}
+    if platform == "cisco_wlc":
+        commands = {"running": "show run-config commands"}
+    elif platform == "dell_os10":
+        commands = {
+            "running": "show running-configuration",
+            "startup": "show startup-configuration",
+        }
+    else:
+        commands = {"running": "show running-config", "startup": "show startup-config"}
     with ConnectHandler(**params) as device:
         if platform != "cisco_wlc" and cred.get("enable"):
             device.enable()
@@ -302,6 +309,7 @@ def collect_panos(host, port, cred, key):
 REQUIRED_LINE = {
     "cisco_ios": r"^end\s*$",
     "dell_force10": r"^end\s*$",
+    "dell_os10": r"^end\s*$",
     "fortios": r"^config system global",
     "cisco_wlc": r"^\s*config ",
     "ruckus_zd": r"\S",
@@ -363,7 +371,7 @@ def collect(platform, host, port, cred, key):
     """Returns {"running": text, ...} already normalized and masked."""
     if platform == "panos":
         return collect_panos(host, port, cred, key)
-    if platform in ("cisco_ios", "dell_force10", "cisco_wlc"):
+    if platform in ("cisco_ios", "dell_force10", "dell_os10", "cisco_wlc"):
         raw = collect_netmiko(platform, host, port, cred)
     elif platform in ("fortios", "ruckus_zd"):
         raw = collect_shell(platform, host, port, cred)
