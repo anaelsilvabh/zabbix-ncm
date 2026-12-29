@@ -56,6 +56,24 @@ class NormalizeTest(unittest.TestCase):
         self.assertNotEqual(before, after)
         self.assertNotIn("beta", after)
 
+    def test_ios_drops_volatile_certificate_and_ntp_lines(self):
+        volatile = """Using 12345 out of 65536 bytes
+Uncompressed configuration from 65536 bytes to 12345 bytes
+Time source is NTP
+ntp clock-period 17180
+event manager detector routing bootup-delay 30
+digest secret 7abcdef
+certificate self-signed
+ certificate ca 0
+!
+#
+quit
+ 1234ABCD 5678EF01
+ABCDEF12
+"""
+        result = nc.normalize("cisco_ios", volatile, "key")
+        self.assertEqual(result, "")
+
     def test_fortios_reencrypted_values_do_not_create_changes(self):
         template = """config system admin
     edit "admin"

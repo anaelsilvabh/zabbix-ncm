@@ -141,13 +141,23 @@ def mask_fortios(text, key):
 VOLATILE = re.compile(
     r"^(Building configuration|Current [Cc]onfiguration ?[:.]|! Last configuration change|"
     r"! NVRAM config last updated|! Startup-config last updated|! No configuration change since|"
-    r"Using \d+ out of \d+ bytes|ntp clock-period |!Time:|! Time:|#conf_file_ver=)")
+    r"Using \d+ out of \d+ bytes|Uncompressed configuration from \d+ bytes to \d+ bytes|"
+    r"Time source is NTP|^\s*ntp clock-period(?:\s|$)|^\s*event manager detector routing bootup-delay(?:\s|$)|"
+    r"^\s*digest secret(?:\s|$)|^\s*certificate self-signed(?:\s|$)|^\s*certificate ca(?:\s|$).*|^\s*quit\s*$|"
+    r"!Time:|! Time:|#conf_file_ver=|\s*[!#])")
 
 
 def normalize(platform, text, key):
     """Returns the masked text without the lines that change on every collection."""
     text = text.replace("\r\n", "\n").replace("\r", "")
-    lines = [line.rstrip() for line in text.split("\n") if not VOLATILE.match(line)]
+    lines = []
+    for line in text.split("\n"):
+        line = line.rstrip()
+        if VOLATILE.match(line):
+            continue
+        if re.match(r"^\s*(?:[A-Fa-f0-9]{8}(?:[\s,]+[A-Fa-f0-9]{1,8})+|\s*[A-Fa-f0-9]{8})\s*$", line):
+            continue
+        lines.append(line)
     if platform == "fortios":
         lines = mask_fortios("\n".join(lines), key)
     elif platform == "cisco_wlc":
