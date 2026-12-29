@@ -80,6 +80,11 @@ Associe o template **Network Config Backup** ao host e defina `{$NETCFG.PLATFORM
 Opcionais: `{$NETCFG.PROFILE}` (seção do ini), `{$NETCFG.PORT}`, `{$NETCFG.INTERVAL}`.
 A coleta usa `{HOST.CONN}` (IP ou DNS da interface do host).
 
+Para Dell OS10, o coletor desativa a paginação (`terminal length 0`) e não exige uma linha
+`end` no fim da configuração. Se o switch usar uma conta diferente, crie uma seção própria no
+`netcfg.ini` (por exemplo, `[dell_os10]`) com `username` e `password`, e defina
+`{$NETCFG.PROFILE}=dell_os10` no host. Repita a seção em todos os proxies do grupo.
+
 Comece com um equipamento de cada plataforma.
 
 ### 3. Módulo (no servidor web)

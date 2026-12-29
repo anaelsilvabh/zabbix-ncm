@@ -215,6 +215,8 @@ def collect_netmiko(platform, host, port, cred):
     with ConnectHandler(**params) as device:
         if platform != "cisco_wlc" and cred.get("enable"):
             device.enable()
+        if platform == "dell_os10":
+            device.disable_paging()
         return {name: device.send_command(command, read_timeout=90)
                 for name, command in commands.items()}
 
@@ -309,11 +311,16 @@ def collect_panos(host, port, cred, key):
 REQUIRED_LINE = {
     "cisco_ios": r"^end\s*$",
     "dell_force10": r"^end\s*$",
-    "dell_os10": r"^end\s*$",
     "fortios": r"^config system global",
     "cisco_wlc": r"^\s*config ",
     "ruckus_zd": r"\S",
 }
+CLI_ERROR = re.compile(
+    r"^\s*(?:%\s*(?:error|invalid|incomplete)\b|"
+    r"(?:invalid input|incomplete command|command not found|"
+    r"access denied|permission denied)\b)",
+    re.I | re.M,
+)
 DEFAULT_PORT = {"panos": 443}
 
 
@@ -381,7 +388,11 @@ def collect(platform, host, port, cred, key):
     configs = {}
     for name, text in raw.items():
         text = text.replace("\r", "")
-        if not re.search(REQUIRED_LINE[platform], text, re.M):
+        if platform == "dell_os10":
+            complete = bool(text.strip()) and not CLI_ERROR.search(text)
+        else:
+            complete = bool(re.search(REQUIRED_LINE[platform], text, re.M))
+        if not complete:
             # never store a partial or error output as if it were a new version
             raise CollectError("saida de '%s' incompleta ou sem privilegio" % name)
         configs[name] = normalize(platform, text, key)

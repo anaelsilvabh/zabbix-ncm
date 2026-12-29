@@ -107,6 +107,7 @@ end"""
 
     def test_dell_os10_uses_os10_commands_and_masks_secrets(self):
         calls = []
+        paging_disabled = []
 
         class FakeDevice:
             def __enter__(self):
@@ -114,6 +115,9 @@ end"""
 
             def __exit__(self, *_args):
                 return False
+
+            def disable_paging(self):
+                paging_disabled.append(True)
 
             def send_command(self, command, read_timeout):
                 calls.append((command, read_timeout))
@@ -130,6 +134,7 @@ end"""
             configs = nc.collect("dell_os10", "10.0.0.1", 22,
                                  {"username": "u", "password": "p"}, "key")
 
+        self.assertEqual(paging_disabled, [True])
         self.assertEqual([command for command, _ in calls],
                          ["show running-configuration", "show startup-configuration"])
         self.assertEqual(set(configs), {"running", "startup"})
@@ -213,6 +218,24 @@ class VersionTest(unittest.TestCase):
         with mock.patch.object(nc, "collect_netmiko", return_value={"running": "% Invalid input"}):
             with self.assertRaises(nc.CollectError):
                 nc.collect("cisco_ios", "h", 22, {}, "")
+
+    def test_dell_os10_accepts_complete_output_without_end(self):
+        raw = {
+            "running": "hostname SW1\ninterface ethernet 1/1/1\n no shutdown\n",
+            "startup": "hostname SW1\ninterface ethernet 1/1/1\n no shutdown\n",
+        }
+        with mock.patch.object(nc, "collect_netmiko", return_value=raw):
+            configs = nc.collect("dell_os10", "h", 22, {}, "")
+
+        self.assertIn("hostname SW1", configs["running"])
+        self.assertIn("hostname SW1", configs["startup"])
+
+    def test_dell_os10_rejects_cli_error_output(self):
+        with mock.patch.object(
+            nc, "collect_netmiko", return_value={"running": "% Error: insufficient privilege"}
+        ):
+            with self.assertRaises(nc.CollectError):
+                nc.collect("dell_os10", "h", 22, {}, "")
 
 
 class FakeChannel:
